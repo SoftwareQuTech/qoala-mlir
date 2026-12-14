@@ -21,3 +21,6 @@ clang-format.patch
 
 # Generated version file when compiling CI/CD
 lib/Python/mlir_qnet/_version.py
+
+# Local scratch space (design notes, not part of the build)
+.scratch/
