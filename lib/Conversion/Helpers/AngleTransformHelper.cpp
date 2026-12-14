@@ -3,6 +3,10 @@
 
 #include "llvm/Support/Debug.h"
 
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
 #define DEBUG_TYPE "angletransformhelper"
 
 using namespace mlir;
@@ -61,7 +65,10 @@ namespace qoala::helpers::angle {
      * @param angleRads an angle (type double) expressed in radians
      * @return a vector of two integers (n, e)
      */
-    std::vector<uint32_t> transformDouble(const double /*a=*/angleRads) {
+    static std::vector<uint32_t> transformNonNegative(const double /*a=*/angleRads) {
+        // Precondition: angleRads >= 0. The search only visits n >= 0 (n is unsigned), so a negative
+        // angle would make the descent loop below wrap around and never terminate; transformDouble
+        // handles negative angles before calling this function.
         // This algorithm is based on some observations:
         // * The contour curve has a logarithmic shape. In fact, assuming that "a"
         //   is constant, it is not difficult to compute the contour curve for that a:
@@ -159,5 +166,28 @@ namespace qoala::helpers::angle {
         }
         LLVM_DEBUG(llvm::dbgs() << "Returning: (" << bestN << ", " << bestE << ")\n************************\n");
         return {bestN, bestE};
+    }
+
+    std::vector<uint32_t> transformDouble(const double /*a=*/angleRads) {
+        if (angleRads >= 0.0) {
+            return transformNonNegative(angleRads);
+        }
+        // Negative angle (e.g. a correction by -theta): discretize |a| ~ n*pi/2^e, then return the
+        // equivalent non-negative angle a + 2*pi*k ~ (k*2^(e+1) - n)*pi/2^e, with the smallest k >= 0
+        // that makes it non-negative. Rotations are 2*pi-periodic, so this is the same rotation, and
+        // the precision is the same as for |a|.
+        const std::vector<uint32_t> r = transformNonNegative(-angleRads);
+        uint64_t n = r[0];
+        uint32_t e = r[1];
+        const uint64_t fullTurn = uint64_t{2} << e; // 2*pi in units of pi/2^e
+        n = (fullTurn - (n % fullTurn)) % fullTurn;
+        // n must fit an i32 in the IR; this only matters for e >= 30. Halve the resolution until it
+        // fits, which moves the angle by at most pi/2^e per step.
+        while (n > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()) && e > 0) {
+            n = (n + 1) / 2;
+            e--;
+        }
+        LLVM_DEBUG(llvm::dbgs() << "Negative angle " << angleRads << " -> (" << n << ", " << e << ")\n");
+        return {static_cast<uint32_t>(n), e};
     }
 } // namespace qoala::helpers::angle
